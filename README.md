@@ -58,34 +58,22 @@ npm run e2e           # сквозной тест в headless Chromium (нуже
 2. Workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) при каждом пуше в `main`
    прогоняет тесты и публикует сайт. Адрес: `https://<логин>.github.io/invest-project-eval/`.
 
-### Свой хостинг (Beget) — зеркало на scout-argument.ru/invest-project-eval
+### Зеркало в Облакотеке
 
-Сайт статический, пути относительные, маршрутизация через `#`, поэтому он работает в любой
-подпапке без настройки сервера. Job `deploy-beget` в том же workflow при каждом пуше в `main`
-заливает файлы по FTP (действие `SamKirkland/FTP-Deploy-Action`). Настройка:
+После тестов GitHub Actions публикует коммит из `main` на [scout001](https://scout-argument.ru/invest-project-eval/). Задача `deploy-oblakoteka` использует окружение GitHub `oblakoteka`, отдельный SSH-ключ `IPE_DEPLOY_SSH_KEY` и закрепленный ключ сервера `IPE_SSH_KNOWN_HOST`. Вход `ipe-release` ограничен командой публикации. Сервер сверяет SHA с GitHub и атомарно переключает каталог релиза. Nginx устанавливает X-Robots-Tag, а страница содержит meta robots.
 
-1. В панели Beget создать FTP-аккаунт с домашней директорией `/scout-argument.ru/public_html/invest-project-eval`.
-2. В репозитории **Settings → Secrets and variables → Actions** добавить секреты
-   `BEGET_FTP_HOST`, `BEGET_FTP_USER`, `BEGET_FTP_PASSWORD`. Если FTP-аккаунт общий (корень в домашней
-   папке), дополнительно задать переменную `BEGET_FTP_DIR`, например `scout-argument.ru/public_html/invest-project-eval/`.
-3. Служебные каталоги (`.github`, `tests`, `scripts`, `worker`) на сервер не копируются.
-4. Зеркало закрыто от поисковиков, чтобы не смешиваться с основным сайтом: шаг `Mark mirror as noindex`
-   добавляет в `index.html` тег `<meta name="robots" content="noindex, nofollow, noarchive">` и кладёт рядом
-   `.htaccess` с заголовком `X-Robots-Tag`. В `robots.txt` основного сайта ничего добавлять не нужно
-   (запрет обхода в `robots.txt` помешал бы роботу увидеть `noindex`). Копия на GitHub Pages не затрагивается.
-5. Прокси ИИ `api/ai.php` работает на PHP хостинга; его ключ берётся из секрета `AI_API_KEY`
-   (см. раздел «Модель по умолчанию для всех посетителей»).
+Обработчик `deploy/oblakoteka/receive.py` установлен администратором в `/opt/scout-infra/invest-project-eval`. Каталоги `site` и `site/releases` доступны для записи пользователю релизов. Каталог `private` имеет режим 2750, владельца `ipe-release` и группу PHP-FPM (82). Закрытые настройки каждой версии передаются по SSH и монтируются только в PHP. Повторный запуск workflow для текущего коммита публикует свежие настройки.
 
 ### Страница-каталог AI-сервисов: scout-argument.ru/ai-assistants
 
 Исходник страницы лежит в `pages/ai-assistants/index.html` (каталог сервисов с фильтром и поиском;
 список сервисов правится в массиве `SERVICES` внутри файла). На GitHub Pages и в зеркало сервиса она
-не попадает: её публикует отдельный job `deploy-ai-assistants`, который включается переменной
+не попадает: её публикует отдельный workflow `ai-assistants.yml` при изменениях в `pages/ai-assistants/` или ручном запуске, который включается переменной
 `BEGET_AI_ASSISTANTS_DIR` (Settings → Secrets and variables → Actions → Variables). Два варианта настройки:
 
 | Вариант | Что сделать в Beget | Что задать в GitHub |
 |---|---|---|
-| Один FTP-аккаунт на весь сайт | Домашняя папка FTP-аккаунта: `/scout-argument.ru/public_html` | Variables: `BEGET_FTP_DIR=invest-project-eval/`, `BEGET_AI_ASSISTANTS_DIR=ai-assistants/` |
+| Один FTP-аккаунт на весь сайт | Домашняя папка FTP-аккаунта: `/scout-argument.ru/public_html` | Variables: `BEGET_AI_ASSISTANTS_DIR=ai-assistants/` |
 | Отдельный FTP-аккаунт для страницы | Новый FTP-аккаунт с домашней папкой `/scout-argument.ru/public_html/ai-assistants` | Secrets: `BEGET_FTP_AI_USER`, `BEGET_FTP_AI_PASSWORD`; Variable: `BEGET_AI_ASSISTANTS_DIR=./` |
 
 Пока переменная не задана, job пропускается. Страница помечена `noindex`, а `robots.txt` основного сайта
@@ -131,7 +119,7 @@ Tilda не выполняет модули и внешние скрипты вн
 ### Модель по умолчанию для всех посетителей
 
 По умолчанию ассистент ходит на **прокси [`api/ai.php`](api/ai.php)**, который лежит на хостинге сайта
-(Beget, `https://scout-argument.ru/invest-project-eval/api/ai.php`). Прокси хранит ключ учебного
+(Облакотека, `https://scout-argument.ru/invest-project-eval/api/ai.php`). Прокси хранит ключ учебного
 OpenAI-совместимого сервера `https://api.pro6000.cloudsmasters.ru/v1` (vLLM, модель
 `qwen3.8-27b-nvfp4`) у себя, добавляет его к запросу и возвращает `{ "reply": "…" }`. Напрямую из
 браузера этот сервер недоступен: он требует ключ и отвечает 401 на preflight-запрос CORS.
@@ -141,17 +129,17 @@ OpenAI-совместимого сервера `https://api.pro6000.cloudsmaster
 Что делает прокси: пропускает только `POST` с разрешённых доменов (`ALLOWED_ORIGINS`), режет историю до
 20 сообщений и 300 КБ, ограничивает частоту (40 запросов за 10 минут с одного IP), ставит `max_tokens`,
 отвечает 503, если ключ не задан. Файл настроек `api/config.php` в git не попадает (`.gitignore`): при
-деплое на Beget шаг «Write AI proxy config» создаёт его из настроек репозитория
+публикации в Облакотеку обработчик создает закрытую конфигурацию из настроек репозитория
 (**Settings → Secrets and variables → Actions**):
 
 | Где | Имя | Значение |
 |---|---|---|
-| Secrets | `AI_API_KEY` | ключ сервера модели; уходит только в `api/config.php` на хостинге |
+| Secrets | `AI_API_KEY` | ключ сервера модели; хранится в закрытом каталоге релиза на ВМ |
 | Variables | `AI_PROXY_BASE_URL` | адрес API без `/chat/completions` (по умолчанию учебный сервер) |
 | Variables | `AI_MODEL` | имя модели (по умолчанию `qwen3.8-27b-nvfp4`) |
 | Variables | `AI_PROXY_ORIGINS` | разрешённые Origin через запятую (по умолчанию оба домена сайта) |
 
-Без секрета `AI_API_KEY` прокси публикуется, но отвечает 503, и ассистент пишет, что недоступен.
+Без секрета `AI_API_KEY` задача публикации завершается с ошибкой и сохраняет текущий релиз.
 Для ручной установки на другой хостинг с PHP скопируйте `api/config.example.php` в `api/config.php`
 рядом с `ai.php` и впишите ключ.
 

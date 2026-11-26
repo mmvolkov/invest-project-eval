@@ -1,0 +1,42 @@
+name: Publish ai-assistants catalog
+on:
+  push:
+    branches: [main]
+    paths: ['pages/ai-assistants/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai-assistants-catalog
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests (engine & templates)
+        run: node --test tests/*.test.mjs
+
+  deploy-ai-assistants:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.BEGET_AI_ASSISTANTS_DIR != ''
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: beget-ai-assistants
+      url: https://scout-argument.ru/ai-assistants/
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload ai-assistants page to Beget (FTP)
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.BEGET_FTP_HOST }}
+          username: ${{ secrets.BEGET_FTP_AI_USER || secrets.BEGET_FTP_USER }}
+          password: ${{ secrets.BEGET_FTP_AI_PASSWORD || secrets.BEGET_FTP_PASSWORD }}
+          protocol: ftp
+          server-dir: ${{ vars.BEGET_AI_ASSISTANTS_DIR }}
+          local-dir: ./pages/ai-assistants/
+          exclude: |
+            **/.DS_Store

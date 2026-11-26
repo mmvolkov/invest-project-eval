@@ -1,0 +1,30 @@
+name: invest-project-eval
+services:
+  web:
+    image: nginx:stable-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+    restart: unless-stopped
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./site:/srv/ipe:ro
+    networks: [edge, backend]
+    depends_on: [php]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: n8n_default
+      traefik.http.routers.invest-project-eval.rule: "Host(`scout-argument.ru`) && (Path(`/invest-project-eval`) || PathPrefix(`/invest-project-eval/`))"
+      traefik.http.routers.invest-project-eval.priority: "210"
+      traefik.http.routers.invest-project-eval.entrypoints: websecure
+      traefik.http.routers.invest-project-eval.tls: "true"
+      traefik.http.services.invest-project-eval.loadbalancer.server.port: "80"
+  php:
+    image: php:8.4-fpm-alpine@sha256:15462d03828e68ae806c552403360edc5269a830d358646a9564dbebe632b787
+    restart: unless-stopped
+    volumes:
+      - ./site:/srv/ipe:ro
+      - ./private:/run/ipe-private:ro
+    networks: [backend]
+networks:
+  edge:
+    external: true
+    name: n8n_default
+  backend: {}

@@ -30,9 +30,6 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       # Ключ модели (secrets.AI_API_KEY) в браузер не попадает: он нужен только прокси api/ai.php в Облакотеке (job deploy-oblakoteka)
@@ -53,8 +50,21 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      artifact: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+
+  publish-pages:
+    needs: deploy
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.deploy.outputs.artifact }}
 
   deploy-oblakoteka:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -95,3 +105,12 @@ jobs:
             -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
             ipe-release@46.243.150.14 "$GITHUB_SHA"
+      - name: Check public calculator and PHP configuration
+        run: |
+          set -euo pipefail
+          base=https://scout-argument.ru/invest-project-eval
+          curl --fail --silent --show-error "$base/" | grep '<title>Оценка инвестпроектов</title>'
+          code=$(curl --silent --show-error -o "$RUNNER_TEMP/ipe-check.json" -w '%{http_code}' \
+            -H 'Content-Type: application/json' -d '{"messages":[]}' "$base/api/ai.php")
+          test "$code" = 400
+          jq -e '.error == "messages пусты"' "$RUNNER_TEMP/ipe-check.json" > /dev/null
